@@ -106,7 +106,7 @@ function fixture(username, { count = 24, profile = true, profileLast = false, mi
 
 const { NextRequest } = require("next/server");
 const request = username => new NextRequest("http://localhost/api/analyze?username=" + encodeURIComponent(username));
-const normalize = x => JSON.parse(JSON.stringify(x, (key, value) => ["status","profileReadmeStatus"].includes(key) ? undefined : value));
+const normalize = x => JSON.parse(JSON.stringify(x, (key, value) => ["status","profileReadmeStatus","repositoryCoverage"].includes(key) ? undefined : value));
 
 test("complete audit: reuse inspected profile README, bounded request concurrency", async () => {
   const f = fixture("complete");
@@ -702,4 +702,50 @@ test("rendered dashboard distinguishes unavailable README from missing public pr
   const html=render(missing,"overview");
   assert.match(html,/No public profile README repository found/);
   assert.doesNotMatch(html,/README evidence and score limitations/);
+});
+
+test("repository coverage distinguishes cap and count mismatch without extra requests", async () => {
+  for (const [count, reported, coverage, pages] of [
+    [0,0,"complete",1], [99,99,"complete",1], [100,100,"complete",2],
+    [999,999,"complete",10], [1000,1000,"capped",10],
+    [1001,1001,"capped",10], [2,3,"count_mismatch",1],
+    [3,2,"count_mismatch",1]
+  ]) {
+    const name = "coverage-" + count + "-" + reported;
+    const f = fixture(name, {count, profile:false, transformUser:u=>({...u,public_repos:reported})});
+    const data = await current.analyzeGithubUser(name);
+    assert.equal(data.meta.repositoryCoverage,coverage,name);
+    assert.equal(data.meta.totalReposFetched,Math.min(count,1000),name);
+    assert.equal(data.stats.repositories,reported,name);
+    assert.equal(data.stats.originalRepositories,Math.min(count,1000),name);
+    assert.equal(data.stats.profileReadmeStatus,coverage==="complete"?"missing":"not_inspected",name);
+    assert.equal(f.calls.filter(p=>p.includes("/repos?")).length,pages,name);
+    assert.ok(Number.isFinite(candidateScore(data).score),name);
+  }
+});
+
+test("repository coverage warning and provisional score are visible on every audit tab", async () => {
+  const react = require("react");
+  const {renderToStaticMarkup} = require("react-dom/server");
+  for (const [count,reported] of [[999,999],[1000,1000],[1001,1001],[2,3]]) {
+    const name = "render-coverage-" + count;
+    fixture(name,{count,profile:false,transformUser:u=>({...u,public_repos:reported})});
+    const data = await current.analyzeGithubUser(name);
+    for (const tab of ["overview","audit","projects"]) {
+      const states = [name,data,false,"",true,tab];
+      let index = 0;
+      const Analyzer = load("components/Analyzer.tsx",undefined,{react:{...react,useState:()=>[states[index++],()=>{}],useMemo:fn=>fn()}}).default;
+      const html = renderToStaticMarkup(react.createElement(Analyzer));
+      if(count===999) {
+        assert.match(html,/Complete public repository list/);
+        assert.match(html,/PERSONALIZED PROFILE SCORE/);
+        assert.doesNotMatch(html,/Partial repository audit/);
+      } else {
+        assert.match(html,/Partial repository audit/);
+        assert.match(html,/PROVISIONAL PROFILE SCORE/);
+        assert.match(html,count>=1000?/1,000-repository retrieval cap/:/retrieved count differs/);
+        assert.match(html,/not the entire account/);
+      }
+    }
+  }
 });

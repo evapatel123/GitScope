@@ -41,7 +41,7 @@ type Analysis = {
     hasDemo:boolean; hasContributing:boolean; hasTests:boolean; hasLicense:boolean;
   }> };
   recent: Array<{name:string;url:string;language:string|null;stars:number;pushedAt:string}>;
-  meta: { totalReposFetched:number; inspectedRepos:number; dataNote:string };
+  meta: { totalReposFetched:number; repositoryCoverage:"complete"|"capped"|"count_mismatch"; inspectedRepos:number; dataNote:string };
 };
 
 type ScoreCategory = {
@@ -140,7 +140,7 @@ function analyzeProfile(data: Analysis) {
       key: "projectQuality", label: "Project quality & depth", max: 18,
       score: Math.round(clamp(projectSignalRatio * .42 + meaningfulRatio * .22 + Math.min(100, Math.log10(data.stats.originalRepositories + 1) * 60) * .16 + (primaryShare < 90 ? 20 : 5))),
       summary: "Evidence that the public portfolio contains substantive, intentionally presented work rather than only repository volume.",
-      evidence: [`${projectSignals} inspected projects show at least two quality signals (description plus README/topics/demo/license).`, `${meaningfulRatio}% of inspected active repositories have substantive public signals.`, `${data.stats.originalRepositories} original repositories are visible.`]
+      evidence: [`${projectSignals} inspected projects show at least two quality signals (description plus README/topics/demo/license).`, `${meaningfulRatio}% of inspected active repositories have substantive public signals.`, `${data.stats.originalRepositories} original repositories were retrieved.`]
     },
     {
       key: "maintenance", label: "Maintenance & activity", max: 12,
@@ -164,7 +164,7 @@ function analyzeProfile(data: Analysis) {
       key: "impact", label: "Community & impact", max: 10,
       score: Math.round(impact),
       summary: "Public evidence of people discovering, using, or engaging with the work. Popularity is treated as evidence—not as developer ability.",
-      evidence: [`${formatNumber(data.stats.stars)} total stars across public repositories.`, `${formatNumber(data.stats.forks)} total forks and ${formatNumber(data.stats.followers)} followers.`, `${data.activity.pullRequests90} public pull-request events were visible in the last 90 days.`]
+      evidence: [`${formatNumber(data.stats.stars)} stars across retrieved public repositories.`, `${formatNumber(data.stats.forks)} forks across retrieved repositories and ${formatNumber(data.stats.followers)} account followers.`, `${data.activity.pullRequests90} public pull-request events were visible in the last 90 days.`]
     },
     {
       key: "discoverability", label: "Discoverability", max: 10,
@@ -184,7 +184,7 @@ function analyzeProfile(data: Analysis) {
   if (describedRatio >= 75) add(strengths, { type: "strength", title: "Projects are generally explainable", body: `${describedRatio}% of your active repositories have descriptions. That reduces the amount of guesswork required from a visitor.`, evidence: `${data.stats.described}/${data.stats.activeRepositories} active repos described` });
   if (strongReadmeRatio >= 60) add(strengths, { type: "strength", title: "Documentation is a real asset", body: `${strongReadmeRatio}% of inspected repositories have substantial READMEs.`, evidence: `${data.stats.strongReadmeCount}/${n} strong READMEs` });
   if (freshRatio >= 60) add(strengths, { type: "strength", title: "The portfolio is visibly maintained", body: `${freshRatio}% of active repositories show a push within 90 days.`, evidence: `${data.stats.updated90}/${data.stats.activeRepositories} updated in 90d` });
-  if (data.stats.stars + data.stats.forks > 0) add(strengths, { type: "strength", title: "There is measurable external interest", body: `Your public work has ${formatNumber(data.stats.stars)} stars and ${formatNumber(data.stats.forks)} forks. Those are concrete signals that other developers have interacted with the work.`, evidence: "Stars + forks" });
+  if (data.stats.stars + data.stats.forks > 0) add(strengths, { type: "strength", title: "There is measurable external interest", body: `Retrieved public repositories have ${formatNumber(data.stats.stars)} stars and ${formatNumber(data.stats.forks)} forks. Those are concrete signals that other developers have interacted with the work.`, evidence: "Stars + forks" });
   if (languages >= 4) add(strengths, { type: "strength", title: "Your public stack is broad", body: `${languages} languages appear in the analyzed codebase. The breadth is useful when it supports different kinds of projects rather than being breadth for its own sake.`, evidence: `${languages} detected languages` });
 
   if (data.stats.profileReadmeStatus === "missing") add(gaps, { type: "gap", title: "No public profile README repository found", body: "If you do not already have a public profile README, a concise one could connect your strongest projects, interests, skills, and links.", evidence: profileReadmeEvidence(data) });
@@ -299,11 +299,20 @@ export default function Analyzer() {
     {data && audit && !loading && <section className="dashboard">
       <div className="profile-card"><div className="profile-main"><img className="avatar" src={data.user.avatar} alt={`${data.user.login} avatar`}/><div><div className="handle">@{data.user.login}</div><h2>{data.user.name || data.user.login}</h2><p>{data.user.bio || "No public bio."}</p><div className="meta">{data.user.location&&<span><MapPin size={14}/>{data.user.location}</span>}<span><BookOpen size={14}/>Joined {new Date(data.user.createdAt).getFullYear()}</span>{data.user.blog&&<a href={data.user.blog.startsWith("http")?data.user.blog:`https://${data.user.blog}`} target="_blank" rel="noreferrer"><Globe2 size={14}/>Website</a>}</div></div></div><a className="profile-link" href={data.user.url} target="_blank" rel="noreferrer">Open profile <ArrowUpRight size={15}/></a></div>
 
-      <div className="score-hero"><div><span className="section-kicker">PERSONALIZED PROFILE SCORE</span><h2>{audit.score}<small>/100</small></h2><p>This score measures the quality of the <strong>public GitHub profile as a portfolio</strong>. It is not a score of programming ability, and popularity is only one small category.</p></div><ScoreRing score={audit.score}/></div>
+      <div className="score-hero"><div><span className="section-kicker">{data.meta.repositoryCoverage === "complete" ? "PERSONALIZED PROFILE SCORE" : "PROVISIONAL PROFILE SCORE"}</span><h2>{audit.score}<small>/100</small></h2><p>This score estimates the quality of the <strong>public GitHub profile as a portfolio</strong> from available evidence. It is not a score of programming ability, and popularity is only one small category.</p></div><ScoreRing score={audit.score}/></div>
 
+      <div className="data-note" role="status"><CircleAlert size={17}/><div>
+        <strong>{data.meta.repositoryCoverage === "complete" ? "Complete public repository list" : "Partial repository audit"}</strong>
+        <p>Retrieved {data.meta.totalReposFetched.toLocaleString("en-US")} repositories; GitHub reports {data.stats.repositories.toLocaleString("en-US")} public repositories for the account.
+          {data.meta.repositoryCoverage === "capped" && " The 1,000-repository retrieval cap was reached; additional repositories may exist."}
+          {data.meta.repositoryCoverage === "count_mismatch" && " The retrieved count differs from the reported account count; completeness cannot be established."}
+          {data.meta.repositoryCoverage !== "complete" && " Repository-derived totals, rankings and ratios cover retrieved repositories, not the entire account. Recommendations and the provisional score are based on available evidence."}
+          {" Detailed README and language evidence is sampled separately."}
+        </p>
+      </div></div>
       {readmeLimitations(data) && <div className="data-note" role="status"><CircleAlert size={17}/><div><strong>README evidence and score limitations</strong><p>{readmeLimitations(data)}</p></div></div>}
 
-      <div className="stats-grid">{[["Original repos",data.stats.originalRepositories,BookOpen],["Stars",data.stats.stars,Star],["Forks",data.stats.forks,GitFork],["Followers",data.stats.followers,Users],["Updated 90d",data.stats.updated90,TrendingUp],["READMEs retrieved",data.stats.readmeCount,FileText],["Licensed",data.stats.licensed,ShieldCheck],["Languages",data.languages.length,Code2]].map(([label,value,Icon])=>{const I=Icon as typeof Star;return <div className="stat" key={String(label)}><div className="stat-top"><span>{String(label)}</span><I size={15}/></div><strong>{formatNumber(Number(value))}</strong><small>public evidence</small></div>})}</div>
+      <div className="stats-grid">{[["Original repos",data.stats.originalRepositories,BookOpen],["Stars",data.stats.stars,Star],["Forks",data.stats.forks,GitFork],["Followers",data.stats.followers,Users],["Updated 90d",data.stats.updated90,TrendingUp],["READMEs retrieved",data.stats.readmeCount,FileText],["Licensed",data.stats.licensed,ShieldCheck],["Languages",data.languages.length,Code2]].map(([label,value,Icon])=>{const I=Icon as typeof Star;return <div className="stat" key={String(label)}><div className="stat-top"><span>{String(label)}</span><I size={15}/></div><strong>{formatNumber(Number(value))}</strong><small>{label === "Followers" ? "account count" : label === "READMEs retrieved" || label === "Languages" ? "sampled evidence" : "retrieved repositories"}</small></div>})}</div>
 
       <div className="tabs"><button className={tab==="overview"?"active":""} onClick={()=>setTab("overview")}>Overview</button><button className={tab==="audit"?"active":""} onClick={()=>setTab("audit")}>Full audit</button><button className={tab==="projects"?"active":""} onClick={()=>setTab("projects")}>What to build</button></div>
 
