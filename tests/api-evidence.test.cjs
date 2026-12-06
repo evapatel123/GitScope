@@ -25,7 +25,7 @@ function load(file, source, overrides = {}) {
 const baselineRef = process.env.GITSCOPE_BASELINE_REF;
 const oldSource = file => execFileSync("git", ["show", baselineRef + ":" + file], { cwd: root, encoding: "utf8" });
 const scoreModule = source => load("components/Analyzer.tsx", source + "\nexport { analyzeProfile };");
-const candidateUI = load("components/Analyzer.tsx", fs.readFileSync(path.join(root, "components/Analyzer.tsx"), "utf8") + "\nexport { analyzeProfile, readmeLabel, readmeLimitations };");
+const candidateUI = load("components/Analyzer.tsx", fs.readFileSync(path.join(root, "components/Analyzer.tsx"), "utf8") + "\nexport { analyzeProfile, readmeLabel, readmeLimitations, recommendProjects, technologyTokens };");
 const candidateScore = candidateUI.analyzeProfile;
 const numericScores = audit => ({score:audit.score, categories:audit.categories.map(({key,score,max})=>({key,score,max}))});
 let current, route;
@@ -747,5 +747,143 @@ test("repository coverage warning and provisional score are visible on every aud
         assert.match(html,/not the entire account/);
       }
     }
+  }
+});
+
+const recommendationTitles = {
+  ai: "Evidence-first AI project evaluator",
+  web: "Production-grade full-stack tool",
+  data: "Reproducible data research app",
+  education: "Adaptive learning analytics engine",
+  backend: "Developer API + observability project",
+  automation: "Automation platform with audit trail",
+  flagship: "Flagship project with a measurable outcome",
+  docs: "Documentation-first open-source project",
+};
+const projectRepo = (overrides = {}) => ({
+  name: "sample", description: null, topics: [], languages: {}, ...overrides,
+});
+const projectProfile = (bio = null, evidence = [], languages = [], readmeCount = evidence.length) => ({
+  user: { bio }, evidence, languages, stats: { readmeCount },
+});
+const recommendations = data => candidateUI.recommendProjects(data);
+const titles = data => recommendations(data).map(r => r.title);
+
+for (const [label, data, absent, present] of [
+  ["HTML", projectProfile("HTML"), ["ai"], ["web"]],
+  ["CSS", projectProfile("CSS"), ["ai"], ["web"]],
+  ["email", projectProfile(null, [projectRepo({name:"email-utility",languages:{Python:1}})]), ["ai"], []],
+  ["forest", projectProfile("forest"), ["backend"], []],
+  ["JavaScript", projectProfile(null, [projectRepo({languages:{JavaScript:1}})]), ["automation"], ["web"]],
+  ["embedded tokens", projectProfile("chair multilingual database robot webbing"), ["ai","data","automation","web"], []],
+  ["Unicode word boundaries", projectProfile("préai aié ai2 2ai"), ["ai"], []],
+  ["longer phrase token", projectProfile("machine learnings computer visionary"), ["ai"], []],
+  ["cross bio/name", projectProfile("machine",[projectRepo({name:"learning"})]), ["ai"], ["education"]],
+  ["cross name/description", projectProfile(null,[projectRepo({name:"machine",description:"learning"})]), ["ai"], ["education"]],
+  ["cross topics", projectProfile(null,[projectRepo({topics:["computer","vision"]})]), ["ai"], []],
+  ["cross repositories", projectProfile(null,[projectRepo({description:"machine"}),projectRepo({description:"learning"})]), ["ai"], ["education"]],
+  ["cross language names", projectProfile(null,[projectRepo({languages:{machine:1,learning:1}})]), ["ai"], ["education"]],
+]) {
+  test("recommendations reject false match: " + label, () => {
+    const actual = titles(data);
+    for (const key of absent) assert.ok(!actual.includes(recommendationTitles[key]), key);
+    for (const key of present) assert.ok(actual.includes(recommendationTitles[key]), key);
+  });
+}
+
+test("all existing recommendation keywords remain recognized as complete tokens or phrases", () => {
+  const groups = {
+    ai:["ai","machine learning","ml","llm","nlp","computer vision","tensorflow","pytorch","openai","gemini"],
+    web:["web","frontend","full stack","full-stack","next.js","react","javascript","typescript","html","css"],
+    data:["data","analytics","pandas","numpy","matplotlib","visualization","statistics"],
+    education:["education","tutor","school","student","learning","math","teacher"],
+    backend:["api","backend","fastapi","node","express","rest","graphql"],
+    automation:["automation","script","bot","workflow","scraping"],
+  };
+  for (const [key, words] of Object.entries(groups)) {
+    for (const word of words) {
+      assert.ok(titles(projectProfile(word.toUpperCase())).includes(recommendationTitles[key]), word);
+    }
+  }
+});
+
+test("recommendations normalize separators and retain technology punctuation", () => {
+  for (const [key, phrases] of Object.entries({
+    ai:["AI-tools","(ML)","AI/ML","AI+ML","machine-learning","machine_learning","machine.learning","machine\tlearning","computer vision"],
+    web:["Next.js","NEXT-JS","next_js","full-stack development","full_stack"],
+    backend:["Node.js","REST API","FastAPI"],
+    automation:["script-based","workflow_automation"],
+  })) {
+    for (const phrase of phrases) {
+      assert.ok(titles(projectProfile(phrase)).includes(recommendationTitles[key]), phrase);
+    }
+  }
+  assert.deepEqual(candidateUI.technologyTokens("C++, C#, Next.js, Node.js"), ["c++","c#","next","js","node","js"]);
+  assert.deepEqual(candidateUI.technologyTokens("C C++ C#"), ["c","c++","c#"]);
+  assert.deepEqual(candidateUI.technologyTokens("Cafe\u0301"), ["café"]);
+  assert.deepEqual(titles(projectProfile("C++ C#")), [recommendationTitles.flagship]);
+});
+
+test("each individual evidence field remains a recommendation source", () => {
+  for (const data of [
+    projectProfile("AI"),
+    projectProfile(null,[projectRepo({name:"ai-tools"})]),
+    projectProfile(null,[projectRepo({description:"machine learning"})]),
+    projectProfile(null,[projectRepo({topics:["machine-learning"]})]),
+    projectProfile(null,[projectRepo({languages:{ML:1}})]),
+  ]) {
+    assert.ok(titles(data).includes(recommendationTitles.ai));
+  }
+});
+
+test("recommendation order, deduplication, fallback, stacks and five-item cap remain stable", () => {
+  const t = recommendationTitles;
+  const data = projectProfile("AI web data education backend automation");
+  assert.deepEqual(titles(data), [t.ai,t.web,t.data,t.education,t.backend]);
+  assert.deepEqual(titles(projectProfile("AI AI",[projectRepo({topics:["AI","AI"]})])), [t.ai,t.flagship]);
+  assert.deepEqual(titles(projectProfile("AI web data")), [t.ai,t.web,t.data,t.flagship]);
+  assert.deepEqual(titles(projectProfile("AI web data education")), [t.ai,t.web,t.data,t.education]);
+  assert.deepEqual(titles(projectProfile("AI web data education",[projectRepo()],[],0)), [t.ai,t.web,t.data,t.education,t.docs]);
+  assert.deepEqual(titles(projectProfile(null,[projectRepo()],[],0)), [t.flagship,t.docs]);
+  assert.deepEqual(titles(projectProfile("!_")), [t.flagship]);
+  assert.equal(recommendations(projectProfile(null,[],[{name:"Python",value:1}]))[0].stack[0],"Python");
+  assert.equal(recommendations(projectProfile())[0].stack[0],"JavaScript");
+});
+
+test("recommendations are lexical signals, not proof of proficiency", () => {
+  assert.ok(titles(projectProfile("No experience with AI")).includes(recommendationTitles.ai));
+  assert.ok(!titles(projectProfile("webdevelopment")).includes(recommendationTitles.web));
+});
+
+test("issue #4: current-main API, numeric scores, coverage and non-recommendation audit parity",
+  {skip:!process.env.GITSCOPE_RECOMMENDATION_BASELINE_REF}, async () => {
+  const ref = process.env.GITSCOPE_RECOMMENDATION_BASELINE_REF;
+  const source = file => execFileSync("git",["show",ref+":"+file],{cwd:root,encoding:"utf8"});
+  const prior = load("lib/github.ts",source("lib/github.ts"));
+  const oldUI = load("components/Analyzer.tsx",source("components/Analyzer.tsx")+"\nexport { analyzeProfile, recommendProjects };");
+  for (const [label,bio,expected] of [
+    ["HTML","HTML",recommendationTitles.ai], ["email","email",recommendationTitles.ai],
+    ["forest","forest",recommendationTitles.backend], ["JavaScript","JavaScript",recommendationTitles.automation],
+  ]) {
+    const input = projectProfile(bio);
+    assert.ok(oldUI.recommendProjects(input).some(r=>r.title===expected),label+" baseline");
+    assert.ok(!titles(input).includes(expected),label+" candidate");
+  }
+  const clean = projectProfile("AI web data education backend automation");
+  assert.deepEqual(recommendations(clean),oldUI.recommendProjects(clean));
+  const omitRecommendations = ({recommendations,...audit}) => audit;
+  for (const [name,opts] of [
+    ["recommend-complete",{}],["recommend-empty",{count:0,profile:false}],
+    ["recommend-missing",{count:2,missing:["recommend-missing","repo-1"]}],
+    ["recommend-mismatch",{count:2,profile:false,transformUser:u=>({...u,public_repos:3})}],
+    ["recommend-cap",{count:1001,profileLast:true}],
+  ]) {
+    const a=fixture(name,opts), baseline=await prior.analyzeGithubUser(name);
+    const b=fixture(name,opts), result=await current.analyzeGithubUser(name);
+    assert.deepEqual(result,baseline,name);
+    assert.deepEqual(a.calls,b.calls,name);
+    assert.equal(a.peak(),b.peak(),name);
+    assert.deepEqual(omitRecommendations(candidateScore(result)),omitRecommendations(oldUI.analyzeProfile(baseline)),name);
+    console.log(JSON.stringify({fixture:name,requests:b.calls.length,score:candidateScore(result).score,coverage:result.meta.repositoryCoverage}));
   }
 });

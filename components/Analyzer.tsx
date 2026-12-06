@@ -201,16 +201,28 @@ function analyzeProfile(data: Analysis) {
   return { categories, score, strengths: strengths.slice(0, 5), gaps: gaps.slice(0, 7), recommendations };
 }
 
+// Keep letters, numbers and combining marks together, including C++/C# suffixes.
+// Other punctuation (e.g. dots, hyphens and underscores) separates tokens.
+function technologyTokens(value: string) {
+  return value.normalize("NFC").toLowerCase().match(/[\p{L}\p{N}\p{M}]+(?:\+\+|#)?/gu) ?? [];
+}
+
 function corpus(data: Analysis) {
+  // Tokenize each field independently: phrases must never span evidence fields.
   return [
-    data.user.bio || "", ...data.evidence.flatMap(r => [r.name, r.description || "", ...r.topics, Object.keys(r.languages).join(" ")])
-  ].join(" ").toLowerCase();
+    data.user.bio || "", ...data.evidence.flatMap(r => [r.name, r.description || "", ...r.topics, ...Object.keys(r.languages)])
+  ].map(technologyTokens);
 }
 
 function recommendProjects(data: Analysis): Recommendation[] {
-  const text = corpus(data);
+  const fields = corpus(data);
   const langs = new Set(data.languages.map(l => l.name.toLowerCase()));
-  const has = (...terms: string[]) => terms.some(t => text.includes(t));
+  const has = (...terms: string[]) => terms.some(term => {
+    const wanted = technologyTokens(term);
+    return wanted.length > 0 && fields.some(tokens =>
+      tokens.some((_, i) => wanted.every((token, j) => tokens[i + j] === token))
+    );
+  });
   const recs: Recommendation[] = [];
 
   if (has("ai", "machine learning", "ml", "llm", "nlp", "computer vision", "tensorflow", "pytorch", "openai", "gemini")) {

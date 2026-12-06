@@ -25,6 +25,15 @@ GitHub's public API cannot see private repositories, private contributions, loca
 
 Public event data is also limited by GitHub and should not be treated as an exact contribution count.
 
+Project recommendations use case-insensitive, complete technology tokens and
+contiguous phrases in individual public evidence fields (bio, repository names,
+descriptions, topics and detected language names). Common separators such as
+hyphens, underscores, dots and whitespace are normalized; C++ and C# retain
+their distinctive suffixes. These are lexical signals, not evidence of
+proficiency, and a mention in negated text may still match. Aliases, inflections
+and concatenated names are not inferred. The recommendation vocabulary, ordering,
+fallback rules and score formulas are unchanged.
+
 ### Request efficiency and incomplete evidence
 
 - The inspected profile README is reused instead of being fetched twice. Repository inspection runs in batches of at most four concurrent requests per audit. Already-started requests settle before a failed audit is released; each request has a 15-second timeout. No further batch is started after failure.
