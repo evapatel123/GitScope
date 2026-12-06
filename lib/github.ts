@@ -254,6 +254,10 @@ export async function analyzeGithubUser(username: string) {
   const user = await required<GithubUser>(`/users/${encodeURIComponent(username)}`, "profile");
   if (!validProfile(user)) throw unavailable("profile");
   const repos = await fetchAllRepos(username);
+  // A full final page cannot prove that the list ended at the request cap.
+  const repositoryCoverage = repos.length >= 1000 ? "capped" as const
+    : repos.length !== user.public_repos ? "count_mismatch" as const
+    : "complete" as const;
   const events = await fetchPublicEvents(username);
 
   const activeRepos = repos.filter(r => !r.fork && !r.archived && !r.disabled);
@@ -302,7 +306,7 @@ export async function analyzeGithubUser(username: string) {
   const profileReadmeRepo = repos.find(r => r.name.toLowerCase() === username.toLowerCase() && r.full_name.toLowerCase() === `${username.toLowerCase()}/${username.toLowerCase()}`);
   const profileReadme: Readme = profileReadmeRepo
     ? repoEvidence.find(r => r.id === profileReadmeRepo.id)?.readme ?? await fetchReadme(username, profileReadmeRepo.name)
-    : { exists: false, text: "", status: repos.length < 1000 && repos.length >= user.public_repos ? "missing" : "not_inspected" };
+    : { exists: false, text: "", status: repositoryCoverage === "complete" ? "missing" : "not_inspected" };
 
   const languageBytes: Record<string, number> = {};
   for (const repo of repoEvidence) {
@@ -408,6 +412,7 @@ export async function analyzeGithubUser(username: string) {
     })),
     meta: {
       totalReposFetched: repos.length,
+      repositoryCoverage,
       inspectedRepos: inspectionRepos.length,
       dataNote: "Scores use public GitHub evidence only. Private repositories, private contributions, local work, and contribution-graph details are not visible to this analyzer."
     }
